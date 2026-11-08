@@ -110,6 +110,49 @@ let
       *)    DOH_URL="https://$DOMAIN:${toString cfg.port}$URI_PATH?dns=${dnsQuery}" ;;
     esac
 
+    # ── 0. Keep whatever still answers ───────────────────────────────────
+    # A single TLS handshake cannot tell a good address from one that will flap
+    # later: a set picked that way served DoH queries in 0.65-6s, and one of its
+    # addresses reconnected 122 times in 12h. So re-measure the current set
+    # first and keep it unless something actually failed — most days this is the
+    # entire run, and no ICMP or TCP probe is sent at all.
+    #
+    # `measure` runs three real DoH queries and prints the total seconds.
+    measure() {
+      ip=$1
+      case "$ip" in
+        *:*) host="[$ip]" ;;
+        *)   host=$ip ;;
+      esac
+      sum=0
+      for _ in 1 2 3; do
+        t=$(${probeCurl}/bin/dohprobe --fail --silent --show-error --max-time 6 \
+          --resolve "$DOMAIN:${toString cfg.port}:$host" \
+          --header "accept: application/dns-message" \
+          --header "authorization: Bearer $TOKEN" \
+          --output /dev/null --write-out '%{time_total}' "$DOH_URL") || return 1
+        sum=$(awk -v a="$sum" -v b="$t" 'BEGIN { printf "%.3f", a + b }')
+      done
+      printf '%s\n' "$sum"
+    }
+
+    ipv6_enabled=${if cfg.ipv6 then "yes" else "no"}
+    keep=""
+    for ip in $(grep -o 'IN A [0-9.]*' "$FINAL" 2>/dev/null | awk '{print $3}'); do
+      if t=$(measure "$ip"); then
+        log "keep   A $ip (3x DoH ''${t}s)"
+        keep="$keep $ip"
+      else
+        log "drop   A $ip (no DoH answer)"
+      fi
+    done
+    keep_count=$(printf '%s\n' $keep 2>/dev/null | grep -c . || true)
+
+    if [ "$keep_count" -ge ${toString cfg.count} ] && [ "$ipv6_enabled" = no ]; then
+      log "current selection still healthy ($keep_count address(es)); nothing to do"
+      exit 0
+    fi
+
     # ── 1. ICMP prefilter ────────────────────────────────────────────────
     # One random address per /24, `samplePerCidr` draws per published CIDR:
     # ~100 addresses instead of the whole Cloudflare footprint. ICMP is cheap
@@ -140,8 +183,7 @@ let
 
     log "sampled $(wc -l <"$STAGE/candidates.txt") address(es): $(wc -l <"$STAGE/pings.txt") answered ICMP, TCP-probing the best $(wc -l <"$STAGE/short.txt")"
     if [ ! -s "$STAGE/short.txt" ]; then
-      log "no ICMP responder this round; keeping the current selection"
-      exit 0
+      log "no ICMP responder this round; publishing only what already answered"
     fi
 
     # ── 3. Rank that handful by TCP handshake ────────────────────────────
@@ -199,51 +241,11 @@ let
       [ "$n" -gt 0 ]
     }
 
-    # ── 3. Keep whatever still answers ───────────────────────────────────
-    # A single TLS handshake cannot tell a good address from one that will flap
-    # later: a set picked that way served DoH queries in 0.65-6s, and one of its
-    # addresses reconnected 122 times in 12h. So re-measure the current set and
-    # keep it unless something actually failed — most days this is the whole run.
-    #
-    # `measure` runs three real DoH queries and prints the total seconds.
-    measure() {
-      ip=$1
-      case "$ip" in
-        *:*) host="[$ip]" ;;
-        *)   host=$ip ;;
-      esac
-      sum=0
-      for _ in 1 2 3; do
-        t=$(${probeCurl}/bin/dohprobe --fail --silent --show-error --max-time 6 \
-          --resolve "$DOMAIN:${toString cfg.port}:$host" \
-          --header "accept: application/dns-message" \
-          --header "authorization: Bearer $TOKEN" \
-          --output /dev/null --write-out '%{time_total}' "$DOH_URL") || return 1
-        sum=$(awk -v a="$sum" -v b="$t" 'BEGIN { printf "%.3f", a + b }')
-      done
-      printf '%s\n' "$sum"
-    }
-
-    ipv6_enabled=${if cfg.ipv6 then "yes" else "no"}
-    keep=""
-    for ip in $(grep -o 'IN A [0-9.]*' "$FINAL" 2>/dev/null | awk '{print $3}'); do
-      if t=$(measure "$ip"); then
-        log "keep   A $ip (3x DoH ''${t}s)"
-        keep="$keep $ip"
-      else
-        log "drop   A $ip (no DoH answer)"
-      fi
-    done
-    keep_count=$(printf '%s\n' $keep 2>/dev/null | grep -c . || true)
-
-    if [ "$keep_count" -ge ${toString cfg.count} ] && [ "$ipv6_enabled" = no ]; then
-      log "current selection still healthy ($keep_count address(es)); nothing to do"
-      exit 0
-    fi
-
-    # ── 4. Fill the gaps, ranked by the same measurement ─────────────────
-    if [ "$keep_count" -lt ${toString cfg.count} ]; then
-      : >"$STAGE/measured.txt"
+    # ── 3. Fill the gaps, ranked by the same measurement ─────────────────
+    # Truncated unconditionally: a stale file from an earlier round must never
+    # be able to publish an address this round did not measure.
+    : >"$STAGE/measured.txt"
+    if [ "$keep_count" -lt ${toString cfg.count} ] && [ -s "$STAGE/short.txt" ]; then
       for ip in $(pick ipv4 A "$STAGE/short.txt"); do
         [ -n "$ip" ] || continue
         case " $keep " in *" $ip "*) continue ;; esac
