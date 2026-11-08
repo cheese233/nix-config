@@ -228,7 +228,7 @@ let
     keep=""
     for ip in $(grep -o 'IN A [0-9.]*' "$FINAL" 2>/dev/null | awk '{print $3}'); do
       if t=$(measure "$ip"); then
-        log "keep   A $ip (3x DoH ${t}s)"
+        log "keep   A $ip (3x DoH ''${t}s)"
         keep="$keep $ip"
       else
         log "drop   A $ip (no DoH answer)"
