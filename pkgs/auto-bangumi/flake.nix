@@ -44,7 +44,7 @@
             inherit version;
             src = "${src}/webui";
             nodejs = pkgs.nodejs_22;
-            pnpm = pkgs.pnpm_10;
+            pnpm = pkgs.pnpm_11;
             pnpmLockYaml = "${src}/webui/pnpm-lock.yaml";
             script = "build";
             distDir = "dist";
