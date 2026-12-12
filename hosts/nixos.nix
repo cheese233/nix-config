@@ -571,9 +571,8 @@
   network.honk = {
     enable = true;
     package = inputs.honk.packages.x86_64-linux.default;
-    assets = with pkgs; [
-      v2ray-geoip
-      (inputs.v2ray-rules-dat.packages.x86_64-linux.default)
+    assets = [
+      inputs.v2ray-rules-dat.packages.x86_64-linux.default
     ];
     openFirewall = {
       enable = true;
@@ -613,6 +612,10 @@
 
         vowifi {
           policy: fixed(2)
+        }
+
+        warp {
+          policy: fixed(3)
         }
       }
       dns {
@@ -657,14 +660,16 @@
 
         dip(geoip:gb) && dport(500, 4500) && l4proto(udp) -> vowifi
 
-        domain(geosite: google-cn) -> proxy
         domain(full: dash.cloudflare.com, suffix: withpersona.com) -> resident
-        domain(full: google.com, full: www.google.com) -> resident
         domain(geosite: facebook) -> resident
-        domain(geosite: openai, geosite: anthropic, geosite: xai, geosite: google-gemini) -> resident
+        domain(geosite: openai, geosite: anthropic, geosite: xai) -> resident
+
+        domain(geosite: google, geosite: google-cn, geosite: google-gemini) -> warp
 
         dip(geoip:cn) -> direct
         domain(geosite:cn) -> direct
+
+        dip(geoip:cloudflare) -> warp
 
         fallback: proxy
       }

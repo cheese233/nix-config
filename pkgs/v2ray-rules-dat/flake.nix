@@ -1,5 +1,5 @@
 {
-  description = "Loyalsoldier's v2ray-rules-dat geosite.dat";
+  description = "Loyalsoldier's v2ray-rules-dat geosite.dat and geoip.dat";
 
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
 
@@ -12,11 +12,15 @@
       packages = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          geoip = pkgs.fetchurl {
+            url = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612112204/geoip.dat";
+            hash = "sha256-UfLWXcZCczQjWwnhR3ljwIckHSXwwWu/nadE0fS1EBM=";
+          };
         in
         {
           default = pkgs.stdenv.mkDerivation {
-            pname = "v2ray-rules-dat-geosite";
-            version = "2026-07-22";
+            pname = "v2ray-rules-dat";
+            version = "2026-12-11";
 
             src = pkgs.fetchurl {
               url = "https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/geosite.dat";
@@ -29,11 +33,12 @@
               runHook preInstall
               mkdir -p $out/share/v2ray
               cp $src $out/share/v2ray/geosite.dat
+              cp ${geoip} $out/share/v2ray/geoip.dat
               runHook postInstall
             '';
 
             meta = with pkgs.lib; {
-              description = "Enhanced geosite.dat from Loyalsoldier's v2ray-rules-dat";
+              description = "Enhanced geosite.dat and geoip.dat from Loyalsoldier's v2ray-rules-dat";
               homepage = "https://github.com/Loyalsoldier/v2ray-rules-dat";
               license = licenses.gpl3Only;
               platforms = platforms.all;
